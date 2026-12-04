@@ -15,6 +15,9 @@ MODELS
   freq_logreg   the 8 natural frequencies -> logistic regression
   modal_logreg  natural frequencies + mode shapes -> logistic regression
   gat           FRF curves on the sensor graph -> graph attention network
+  gat_modal     the same GAT, but each sensor's input is its 8 mode-shape
+                values plus the run's 8 natural frequencies (16 numbers),
+                standardised with training-run statistics only
 
 All settings are fixed in advance. There is no tuning loop.
 """
@@ -35,7 +38,7 @@ from sklearn.preprocessing import StandardScaler
 
 from .train import TrainConfig, fit_gat, predict_gat
 
-MODELS = ("pca_logreg", "freq_logreg", "modal_logreg", "gat")
+MODELS = ("pca_logreg", "freq_logreg", "modal_logreg", "gat", "gat_modal")
 TASKS = ("detect", "locate", "locate_new_mass", "all_runs")
 
 
@@ -101,14 +104,33 @@ def _inputs(name: str, curves, modal) -> np.ndarray:
         return modal.table(use_shapes=False)
     if name == "modal_logreg":
         return modal.table(use_shapes=True)
+    if name == "gat_modal":
+        return node_modal_features(modal)
     return curves
+
+
+def node_modal_features(modal) -> np.ndarray:
+    """(runs, sensors, 16): each sensor's response at the 8 modes, plus the
+    run's 8 natural frequencies repeated on every sensor."""
+    shapes = modal.shapes.transpose(0, 2, 1)                       # (runs, sensors, 8)
+    freqs = np.repeat(modal.freqs[:, None, :], shapes.shape[1], 1)  # (runs, sensors, 8)
+    return np.concatenate([shapes, freqs], axis=-1).astype(np.float32)
+
+
+def standardise_on_train(x: np.ndarray, tr: np.ndarray) -> np.ndarray:
+    """Scale each feature with the mean and std of the TRAINING runs only."""
+    mu = x[tr].mean(axis=(0, 1), keepdims=True)
+    sd = x[tr].std(axis=(0, 1), keepdims=True) + 1e-8
+    return ((x - mu) / sd).astype(np.float32)
 
 
 def _gat_job(job):
     """One GAT fit, in a worker process (one CPU thread each)."""
     import torch
     torch.set_num_threads(1)
-    x, y, tr, te, mask, n_classes, seed = job
+    x, y, tr, te, mask, n_classes, seed, scale = job
+    if scale:
+        x = standardise_on_train(x, tr)
     model, _ = fit_gat(x[tr], y[tr], mask, n_classes, TrainConfig(seed=seed))
     return predict_gat(model, x[te])
 
@@ -120,8 +142,8 @@ def run_task(task: TaskData, models, curves, modal, mask, files, jobs: int = 1,
         t0 = time.time()
         x = _inputs(name, curves, modal)[task.runs]
         n_classes = len(task.class_names)
-        if name == "gat":
-            work = [(x, task.y, tr, te, mask, n_classes, 1000 * rep + fold)
+        if name.startswith("gat"):
+            work = [(x, task.y, tr, te, mask, n_classes, 1000 * rep + fold, name == "gat_modal")
                     for rep, fold, tr, te in task.splits]
             if jobs > 1:
                 with ProcessPoolExecutor(max_workers=jobs) as pool:

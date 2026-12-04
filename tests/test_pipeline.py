@@ -165,3 +165,20 @@ def test_all_models_run(synth):
         ex.TrainConfig = orig
     assert set(df.model) == set(MODELS)
     assert len(df) == len(MODELS) * len(t.runs)
+
+
+def test_node_modal_features_shape(synth):
+    from hawk.experiments import node_modal_features
+    _, _, modes, modal, mask = synth
+    x = node_modal_features(modal)
+    assert x.shape == (len(modal.freqs), len(mask), 2 * len(modes))
+    assert np.allclose(x[:, 0, len(modes):], x[:, -1, len(modes):])   # frequencies same on every sensor
+
+
+def test_scaling_uses_training_runs_only():
+    from hawk.experiments import standardise_on_train
+    x = np.random.default_rng(0).normal(size=(10, 5, 3)).astype(np.float32)
+    tr = np.arange(6)
+    changed = x.copy()
+    changed[6:] += 100.0                          # change only the test runs
+    assert np.allclose(standardise_on_train(x, tr)[:6], standardise_on_train(changed, tr)[:6])

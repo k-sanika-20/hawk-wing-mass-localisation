@@ -60,6 +60,7 @@ The detection task here uses **burst-random runs only**.
 | frequency model: logistic regression | 8 natural frequencies |
 | modal model: logistic regression | frequencies + mode shapes |
 | graph attention network (GATv2, 2 layers, 4 heads, 14.8k parameters) | FRF curves on a 6-nearest-neighbour sensor graph |
+| GAT on modal features (same network, 7.1k parameters) | 16 physics features per sensor (8 frequencies + 8 mode-shape values) on the same graph |
 
 **Tasks**
 
@@ -78,23 +79,30 @@ tuning on test data.
 
 Balanced accuracy, mean ± std over 10 repeats (`results/summary.md`):
 
-| task | PCA baseline | frequency model | modal model | GAT |
-|---|---|---|---|---|
-| detect (burst-random only) | 1.00 ± 0.01 | **1.00 ± 0.01** | 0.90 ± 0.00 | 0.99 ± 0.03 |
-| locate (CTE / RLE / TLE) | 0.73 ± 0.07 | 0.88 ± 0.04 | **0.96 ± 0.03** | 0.88 ± 0.08 |
-| locate an unseen mass level | 0.70 | 0.78 | **0.96** | 0.93 |
-| all runs, 4 classes (reference only) | 0.77 ± 0.04 | 0.89 ± 0.03 | 0.87 ± 0.03 | **0.96 ± 0.03** |
+| task | PCA baseline | frequency model | modal model | GAT | GAT on modal features |
+|---|---|---|---|---|---|
+| detect (burst-random only) | 1.00 ± 0.01 | **1.00 ± 0.01** | 0.90 ± 0.00 | 0.99 ± 0.03 | 1.00 ± 0.01 |
+| locate (CTE / RLE / TLE) | 0.73 ± 0.07 | 0.88 ± 0.04 | **0.96 ± 0.03** | 0.88 ± 0.08 | 0.87 ± 0.05 |
+| locate an unseen mass level | 0.70 | 0.78 | **0.96** | 0.93 | 0.78 |
+| all runs, 4 classes (reference only) | 0.77 ± 0.04 | 0.89 ± 0.03 | 0.87 ± 0.03 | **0.96 ± 0.03** | 0.90 ± 0.04 |
 
 - **Frequencies detect, shapes locate.** Natural frequencies alone detect added mass. Mode shapes raise localisation from 0.88 to 0.96.
 - **It generalises to unseen masses:** 0.96 when the test mass level was never seen in training.
 - **The GAT is competitive** (0.93 on unseen masses, best on all runs), but with 18 training runs per split, a linear model on physics features is the strongest and most interpretable choice.
 - Added mass lowers the natural frequencies, as expected: e.g. the 7.07 Hz mode falls to 6.79 Hz with mass at CTE (`results/modes.md`).
 
+**When does a graph network help?**
+
+1. **Match the model to the data.** With 27 runs and a fixed set of 55 sensors, physics features plus a linear model win.
+2. **Graph structure helps when learning from raw signals.** On FRF curves, the GAT reaches 0.93 on an unseen mass; PCA on the same curves reaches 0.70.
+3. **Pooling discards location.** The GAT averages all sensors into one vector, so it cannot use *which* sensor changed. Given the same modal features as the modal model, it drops from 0.96 to 0.87 (locate) and 0.78 (unseen mass). Localisation needs node-level outputs, or no pooling.
+4. **Where a GAT pays off:** large or changing sensor networks, transfer between structures, robustness to failed sensors, and node-level tasks (traffic, power grids, molecules, fraud).
+
 ## Running it
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                    # 13 offline tests, synthetic data
+python -m pytest -q                                    # 15 offline tests, synthetic data
 
 # put the Hawk .hdf5 files (and SBW_header.hdf5) in data/hawk/
 python scripts/inspect_h5.py data/hawk/BR_AR_01.hdf5   # file layout

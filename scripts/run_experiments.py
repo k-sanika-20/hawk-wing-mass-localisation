@@ -42,6 +42,10 @@ def main():
     ap.add_argument("--repeats", type=int, default=10)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--out", default="results")
+    ap.add_argument("--summarize-only", action="store_true",
+                    help="rebuild summary.md and modes.md from predictions.csv without training")
+    ap.add_argument("--merge", action="store_true",
+                    help="keep earlier predictions of the models not run now")
     a = ap.parse_args()
 
     t0 = time.time()
@@ -54,11 +58,24 @@ def main():
     print(f"modes (Hz): {np.round(modes, 2).tolist()} | graph edges: {mask.sum() // 2}")
 
     frames = []
-    for name in a.tasks:
+    if a.summarize_only:
+        a.merge, a.models = True, []
+    for name in (a.tasks if not a.summarize_only else []):
         task = make_task(name, d.labels, d.is_burst_random, d.added_mass, repeats=a.repeats)
         print(f"\n{name}: {len(task.runs)} runs, classes {np.bincount(task.y).tolist()}, {len(task.splits)} splits")
         frames.append(run_task(task, a.models, curves, modal, mask, d.files, jobs=a.jobs))
-    df = pd.concat(frames, ignore_index=True)
+    df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["task", "model"])
+    pred_path = os.path.join(a.out, "predictions.csv")
+    if a.merge and os.path.exists(pred_path):
+        old = pd.read_csv(pred_path)
+        old = old[~old.model.isin(a.models)]
+        df = pd.concat([old, df], ignore_index=True)
+    order = {m: i for i, m in enumerate(MODELS)}
+    df = df.sort_values(["task", "model", "repeat", "fold", "run"],
+                        key=lambda s: s.map(order) if s.name == "model"
+                        else s.map({t: i for i, t in enumerate(TASKS)}) if s.name == "task"
+                        else s).reset_index(drop=True)
+    a.tasks = [t for t in TASKS if t in set(df.task)]
 
     os.makedirs(a.out, exist_ok=True)
     df.to_csv(os.path.join(a.out, "predictions.csv"), index=False)

@@ -16,6 +16,7 @@ Every number here comes from the code and the real data. Shapes are written as
         │
         └── features.modal_features ─► 8 natural frequencies + 8×55 mode shapes
                  (48, 8) / (48, 448) ──────► logistic regression (frequency model / modal model)
+                 (48, 55, 16) per sensor ──► GAT on modal features (same graph)
         ▼
  experiments.py: task → run subset + train/test splits → fit → predict
         ▼
@@ -77,7 +78,7 @@ Sensor names come from the dataset (9 groups: LLC 7, LLG 6, LRT 4, LTC 7, ULC 7,
 
 Everything is computed **per run**. No statistic is shared across runs, so no test run can leak into training through preprocessing.
 
-### 3a. FRF curves (input to PCA baseline and GAT)
+### 3a. FRF curves (input to PCA baseline and `gat`)
 
 | step | operation | shape |
 |---|---|---|
@@ -154,6 +155,20 @@ Attention dropout 0.3 is applied to the weights during training. GATv2 is used i
 
 (2 classes: 14,690. 4 classes: 14,820.) The model is deliberately small: there are only 18–40 training runs per split, so a large network would simply memorise them.
 
+### 5c. GAT on modal features (`gat_modal`)
+
+The same network as 5b; only the input per sensor changes.
+
+| | `gat` | `gat_modal` |
+|---|---|---|
+| input per sensor | 256-point FRF curve | 16 numbers: this sensor's response at the 8 modes (its mode-shape values) + the run's 8 natural frequencies (the same on every sensor) |
+| input shape | (B, 55, 256) | (B, 55, 16) |
+| scaling | already z-scored per run and sensor | each of the 16 features standardised with the mean and std of the **training runs only**, recomputed in every split |
+| encoder | Linear(256 → 32) | Linear(16 → 32) |
+| parameters (3 classes) | 14,755 | **7,075** (encoder 544; 2 classes 7,010, 4 classes 7,140) |
+
+Idea: the modal features say *how* each sensor's vibration changed, and graph attention lets each sensor compare its change with its neighbours'. A mass shows up as a local pattern of mode-shape change, which is the "where" information.
+
 ---
 
 ## 6. Training the GAT — `src/hawk/train.py`
@@ -209,7 +224,7 @@ Output: `results/confound_check.md`.
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                    # 13 offline tests on synthetic data
+python -m pytest -q                                    # 15 offline tests on synthetic data
 python scripts/inspect_h5.py data/hawk/BR_AR_01.hdf5   # file layout
 python scripts/confound_check.py --data-dir data/hawk
 python scripts/run_experiments.py --data-dir data/hawk # all models, all tasks

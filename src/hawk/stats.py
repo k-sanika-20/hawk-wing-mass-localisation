@@ -16,7 +16,7 @@ from sklearn.metrics import balanced_accuracy_score, f1_score
 
 def scores(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
-    for (task, model, rep), g in df.groupby(["task", "model", "repeat"]):
+    for (task, model, rep), g in df.groupby(["task", "model", "repeat"], sort=False):
         rows.append({"task": task, "model": model, "repeat": rep,
                      "balanced_acc": balanced_accuracy_score(g.y_true, g.y_pred),
                      "macro_f1": f1_score(g.y_true, g.y_pred, average="macro", zero_division=0)})

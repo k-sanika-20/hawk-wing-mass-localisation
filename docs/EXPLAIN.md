@@ -88,7 +88,7 @@ So two things tell us about added mass:
 
 ---
 
-## 6. The four models
+## 6. The five models
 
 | model | input | idea in one line |
 |---|---|---|
@@ -96,6 +96,7 @@ So two things tell us about added mass:
 | **Frequency model** | 8 natural frequencies | Logistic regression on the peak frequencies only. Pure physics, very explainable. |
 | **Modal model** | frequencies + mode shapes | Same, but also knows *which sensors move* at each mode. |
 | **GAT** (graph attention network) | FRF curves + sensor graph | Each sensor looks at its nearest sensors and learns how much to listen to each one. |
+| **GAT on modal features** | 16 numbers per sensor + sensor graph | The same GAT, but each sensor gets the physics features (8 frequencies + its 8 mode-shape values) instead of a raw curve. A test: does the graph add anything on top of good features? |
 
 ### How the GAT works (4 steps)
 1. **Encoder:** each sensor's 256-number curve → 32 numbers.
@@ -129,12 +130,12 @@ So two things tell us about added mass:
 
 Scores are **balanced accuracy** (1.00 = perfect), mean ± std over 10 repeats.
 
-| task | PCA baseline | frequency model | modal model | GAT |
-|---|---|---|---|---|
-| **Detect** (burst-random only) | 1.00 ± 0.01 | **1.00 ± 0.01** | 0.90 ± 0.00 | 0.99 ± 0.03 |
-| **Locate** (CTE / RLE / TLE) | 0.73 ± 0.07 | 0.88 ± 0.04 | **0.96 ± 0.03** | 0.88 ± 0.08 |
-| **Locate a new mass** | 0.70 | 0.78 | **0.96** | 0.93 |
-| All runs, 4 classes (reference only) | 0.77 ± 0.04 | 0.89 ± 0.03 | 0.87 ± 0.03 | **0.96 ± 0.03** |
+| task | PCA baseline | frequency model | modal model | GAT | GAT on modal features |
+|---|---|---|---|---|---|
+| **Detect** (burst-random only) | 1.00 ± 0.01 | **1.00 ± 0.01** | 0.90 ± 0.00 | 0.99 ± 0.03 | 1.00 ± 0.01 |
+| **Locate** (CTE / RLE / TLE) | 0.73 ± 0.07 | 0.88 ± 0.04 | **0.96 ± 0.03** | 0.88 ± 0.08 | 0.87 ± 0.05 |
+| **Locate a new mass** | 0.70 | 0.78 | **0.96** | 0.93 | 0.78 |
+| All runs, 4 classes (reference only) | 0.77 ± 0.04 | 0.89 ± 0.03 | 0.87 ± 0.03 | **0.96 ± 0.03** | 0.90 ± 0.04 |
 
 ### What the results mean (learn these 4 points)
 
@@ -142,6 +143,15 @@ Scores are **balanced accuracy** (1.00 = perfect), mean ± std over 10 repeats.
 2. **Shapes tell "where".** Adding mode shapes lifts localisation from 0.88 to **0.96**. Frequencies alone confuse locations, because a heavy mass in one place and a light mass in another can drop a frequency by the same amount.
 3. **It works on a mass it never saw.** Trained on two mass levels, tested on the third: the modal model still gets 0.96. So it learned the location, not one specific mass.
 4. **The GAT is a close second** (0.93 on the new mass) and the best model on the mixed all-runs task. With only 18 training runs, a simple model on good physics features wins.
+
+### Is a GAT even useful here? (learn these 4 conclusions)
+
+1. **Match the model to the data.** 27 runs and 55 fixed sensors is tiny data. Physics features plus a linear model is the right tool.
+2. **The graph helps when the input is raw.** On the same FRF curves, the GAT gets 0.93 on a new mass and PCA gets 0.70. Letting each sensor share information with its neighbours is clearly better than squashing all curves together.
+3. **Pooling throws away "where".** The GAT averages all 55 sensors into one vector before deciding. Given the *same* modal features as the modal model, it drops from 0.96 to 0.87 (locate) and 0.78 (new mass). The logistic regression keeps every sensor's value in its own column, so it knows *which* sensor changed. For localisation, a GAT should predict per sensor (node-level), not per run.
+4. **Where a GAT really pays off:** large or changing sensor networks, sensors that fail, transferring a model to a different structure, and tasks where each node needs its own answer (traffic sensors, power grids, molecules, fraud between accounts).
+
+**Say it like this:** "The GAT was a fair test, not decoration. It showed the graph helps when learning from raw signals, but graph-level pooling loses location, so for 27 runs on fixed sensors the physics features with a linear model were the better choice."
 
 ### Two honest caveats
 
@@ -167,7 +177,7 @@ All tests are in `tests/test_pipeline.py` and run on synthetic data, so they nee
 ## 10. Questions an interviewer may ask
 
 **1. Walk me through your pipeline.**
-"I load 48 HDF5 files. For each of 55 sensors I take the measured FRF and average the 10 repeats. Then two feature sets: FRF curves, which are log, 3 to 99 Hz, 256 bins, standardised; and modal features, which are 8 natural frequencies and the mode shapes at those peaks. Then four models, the same repeated splits for all, and balanced accuracy."
+"I load 48 HDF5 files. For each of 55 sensors I take the measured FRF and average the 10 repeats. Then two feature sets: FRF curves, which are log, 3 to 99 Hz, 256 bins, standardised; and modal features, which are 8 natural frequencies and the mode shapes at those peaks. Then five models, the same repeated splits for all, and balanced accuracy."
 
 **2. What is an FRF?**
 "Frequency response function. Acceleration divided by force, at each frequency. Peaks are the natural frequencies."
@@ -188,21 +198,24 @@ All tests are in `tests/test_pipeline.py` and run on synthetic data, so they nee
 "In GATv2 the nonlinearity comes before the dot product, so the ranking of neighbours can depend on which sensor is looking. It is called dynamic attention."
 
 **8. How many parameters, and why so few?**
-"About 14,800. There are only 18 to 40 training runs per split, so a big model would just memorise them."
+"About 14,800 for the GAT on curves and about 7,100 on modal features. There are only 18 to 40 training runs per split, so a big model would just memorise them."
 
 **9. Why did logistic regression beat the GAT at localisation?**
 "Very small data, 27 runs. The modal features already contain the physics, frequencies and mode shapes, so a linear model is enough. The GAT has to learn those patterns from raw curves with only 18 examples."
 
-**10. Why balanced accuracy?**
+**10. Is a graph network even sensible for sensor data? Where would you use one?**
+"Yes, when the sensors' layout matters and the input is raw: on FRF curves the GAT beat PCA, 0.93 against 0.70 on a new mass. But my GAT pools all sensors into one vector, which throws away location. When I gave it the same physics features as the logistic regression, it dropped from 0.96 to 0.87. So for localisation I would predict per sensor instead. A GAT really pays off with large or changing sensor networks, failed sensors, transfer between structures, or node-level tasks like traffic, power grids, molecules or fraud."
+
+**11. Why balanced accuracy?**
 "Detection has 5 healthy and 27 mass runs. Always saying 'mass' gives 84 percent accuracy but only 50 percent balanced accuracy."
 
-**11. How did you avoid data leakage?**
+**12. How did you avoid data leakage?**
 "Every run is normalised on its own. Scaling and PCA are fitted inside each training split. Settings are fixed in advance, with no tuning on test data. And there is a test that checks one run's change does not affect any other run's features."
 
-**12. What was the biggest problem in the data?**
+**13. What was the biggest problem in the data?**
 "The excitation type. All mass runs were burst random, but most healthy runs were sine sweeps. A model could learn the shaking, not the mass. I proved it, then used only burst-random runs for detection."
 
-**13. What would you do next?**
+**14. What would you do next?**
 "Get more healthy burst-random runs from different days to rule out temperature. Predict the size of the mass, not only its location. And test on real damage like stiffness loss."
 
 ---
